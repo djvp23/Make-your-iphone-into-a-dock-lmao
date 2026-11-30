@@ -218,6 +218,10 @@ app.MapGet("/api/controls/radio-logo", async (string? id, ControlDeck deck, Http
     return Results.Bytes(logo.Value.Bytes, logo.Value.Mime);
 });
 app.MapGet("/api/controls/spotify/state", async (SpotifyControl spotify, CancellationToken ct) => Results.Json(await spotify.Snapshot(ct)));
+app.MapGet("/api/controls/spotify/liked", async (SpotifyControl spotify, CancellationToken ct) => Results.Json(await spotify.LikedTrack(ct)));
+app.MapGet("/api/controls/spotify/playlists", async (SpotifyControl spotify, CancellationToken ct) => Results.Json(await spotify.OwnedPlaylists(ct)));
+app.MapPost("/api/controls/spotify/action/toggle-favorite", async (string? id, SpotifyControl spotify, CancellationToken ct) => Results.Json(await spotify.ToggleFavorite(id, ct)));
+app.MapPost("/api/controls/spotify/action/add-to-playlist", async (string? id, string? track, SpotifyControl spotify, CancellationToken ct) => Results.Json(await spotify.AddToPlaylist(id, track, ct)));
 app.MapPost("/api/controls/spotify/action/{action}", async (string action, string? id, SpotifyControl spotify, ControlDeck deck, CancellationToken ct) =>
 {
     var res = action is "play-queued" or "playlist"

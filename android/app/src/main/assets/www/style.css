@@ -471,6 +471,13 @@ body.night #navCard, body.night #navChip { display: none; }
 .m-controls { display: flex; align-items: center; gap: 4px; }
 .ic { width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 50%; transition: transform .12s, background .2s; }
 .ic svg { width: 24px; height: 24px; fill: currentColor; }
+.m-like svg { fill: none; stroke: currentColor; stroke-width: 1.8; }
+.m-like[aria-pressed="true"] svg { fill: #1ed760; stroke: #1ed760; }
+.spotify-playlists { margin: auto; width: min(90vw, 360px); max-height: 80vh; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: #202226; color: var(--text); }
+.spotify-playlists::backdrop { background: rgba(0, 0, 0, .55); }
+.spotify-playlists h2 { font-size: 18px; margin-bottom: 12px; }
+.spotify-playlist-list { display: grid; gap: 4px; overflow-y: auto; max-height: 50vh; margin-bottom: 12px; }
+.spotify-playlists button { text-align: left; color: inherit; background: var(--card); border: 0; border-radius: 8px; padding: 12px; }
 .ic:active { transform: scale(.88); background: var(--card-hi); }
 .ic.play { width: 50px; height: 50px; background: var(--text); color: #0b0d10; }
 .ic.play svg { width: 26px; height: 26px; }

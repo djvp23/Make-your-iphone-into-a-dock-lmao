@@ -12,10 +12,15 @@ public sealed class SpotifyControl : IDisposable
 {
     private sealed record Token(string ClientId, string Access, string Refresh, long Expires);
     private sealed record Pending(string State, string Verifier, string ClientId, long Expires);
+    private readonly record struct Account((string ClientId, string ManualToken) Auth, long Generation);
+    public sealed record LikedTrackResult(bool Ok, JsonObject? Current = null, bool? Liked = null, string? Error = null);
+    public sealed record PlaylistChoice(string Id, string Name, bool? Public);
+    public sealed record PlaylistsResult(bool Ok, JsonObject? Current = null, IReadOnlyList<PlaylistChoice>? Playlists = null,
+        string? Error = null, bool Truncated = false);
     private readonly ConfigStore _config;
     private readonly AgentEndpoint _endpoint;
     private readonly HttpClient _http;
-    private readonly SemaphoreSlim _tokenGate = new(1, 1), _readGate = new(1, 1);
+    private readonly SemaphoreSlim _tokenGate = new(1, 1), _readGate = new(1, 1), _libraryGate = new(1, 1);
     private readonly Lock _gate = new();
     /// <summary>A published snapshot with the settings and credential generation it was read with.</summary>
     // Context: the playlist or album playing, kept on the computer to play a queued track inside it (#441); not sent to the phone
@@ -48,7 +53,7 @@ public sealed class SpotifyControl : IDisposable
         {
             ["client_id"] = client, ["response_type"] = "code", ["redirect_uri"] = RedirectUri, ["state"] = pending.State,
             ["code_challenge_method"] = "S256", ["code_challenge"] = Base64(SHA256.HashData(Encoding.ASCII.GetBytes(pending.Verifier))),
-            ["scope"] = "user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-modify",
+            ["scope"] = "user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-read user-library-modify playlist-read-private playlist-modify-private playlist-modify-public",
         };
         return "https://accounts.spotify.com/authorize?" + string.Join('&', query.Select(p => Uri.EscapeDataString(p.Key) + "=" + Uri.EscapeDataString(p.Value)));
     }
@@ -143,13 +148,20 @@ public sealed class SpotifyControl : IDisposable
     /// snapshot compares the settings it was read with, so the generation stays.
     /// </summary>
     private void DropToken() { _token = null; _tokenIsManual = false; }
-    private async Task<JsonNode?> Request(HttpMethod method, string path, JsonNode? body, CancellationToken ct)
+    private void VerifyAccount(Account account)
+    {
+        if (CurrentAuth() != account.Auth || Interlocked.Read(ref _generation) != account.Generation)
+            throw new IOException("The Spotify account changed. Try again.");
+    }
+
+    private async Task<JsonNode?> Request(HttpMethod method, string path, JsonNode? body, CancellationToken ct, Account? account = null)
     {
         if (Interlocked.Read(ref _retryAt) > Now) throw new IOException("Spotify is rate limited; try again later");
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var access = await Access(attempt > 0, ct) ?? throw new IOException("Connect Spotify in desktop settings");
             var generation = Interlocked.Read(ref _generation);
+            if (account is { } expected) VerifyAccount(expected);
             using var request = new HttpRequestMessage(method, "https://api.spotify.com/v1/" + path);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
             if (body is not null) request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
@@ -246,6 +258,118 @@ public sealed class SpotifyControl : IDisposable
 
     internal static bool PlaybackUri(string value) => System.Text.RegularExpressions.Regex.IsMatch(value,
         @"\Aspotify:(?:track|episode|playlist|album):[A-Za-z0-9]{22}\z");
+
+    private static bool IsTrackUri(string? uri) => uri is not null && uri.StartsWith("spotify:track:", StringComparison.Ordinal) && PlaybackUri(uri);
+    private static bool IsPlaylistId(string? id) => id is not null && id.Length == 22 && PlaybackUri("spotify:playlist:" + id);
+    private const string PlayingPath = "me/player/currently-playing?additional_types=track,episode";
+
+    public Task<LikedTrackResult> LikedTrack(CancellationToken ct) => ReadOrToggleLikedTrack(null, ct);
+
+    public Task<LikedTrackResult> ToggleFavorite(string? id, CancellationToken ct) => IsTrackUri(id)
+        ? ReadOrToggleLikedTrack(id, ct)
+        : Task.FromResult(new LikedTrackResult(false, Error: "A valid Spotify track is required"));
+
+    private async Task<LikedTrackResult> ReadOrToggleLikedTrack(string? expectedTrack, CancellationToken ct)
+    {
+        await _libraryGate.WaitAsync(ct);
+        try
+        {
+            var account = new Account(CurrentAuth(), Interlocked.Read(ref _generation));
+            var playing = await Request(HttpMethod.Get, PlayingPath, null, ct, account);
+            var current = TrackOf(playing?["item"]);
+            var uri = current?["id"]?.GetValue<string>();
+            if (expectedTrack is not null && uri != expectedTrack)
+                return new(false, Error: "The Spotify track changed. Try again.");
+            if (!IsTrackUri(uri)) return new(true);
+
+            var query = "?uris=" + Uri.EscapeDataString(uri!);
+            var saved = await Request(HttpMethod.Get, "me/library/contains" + query, null, ct, account);
+            if (saved is not JsonArray { Count: 1 } values || values[0] is not JsonValue value || !value.TryGetValue<bool>(out var liked))
+                return new(false, Error: "Spotify did not report the track's saved state");
+
+            if (expectedTrack is not null)
+            {
+                // A different track can start while Spotify answers the library check.
+                playing = await Request(HttpMethod.Get, PlayingPath, null, ct, account);
+                if (playing?["item"]?["uri"]?.GetValue<string>() != uri)
+                    return new(false, Error: "The Spotify track changed. Try again.");
+                await Request(liked ? HttpMethod.Delete : HttpMethod.Put, "me/library" + query, null, ct, account);
+                liked = !liked;
+            }
+            VerifyAccount(account);
+            return new(true, current, liked);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException)
+        { return new(false, Error: ex is IOException ? ex.Message : "Spotify is unavailable"); }
+        finally { _libraryGate.Release(); }
+    }
+
+    private async Task<string> PlaylistOwner(Account account, CancellationToken ct)
+    {
+        var profile = await Request(HttpMethod.Get, "me", null, ct, account);
+        return profile?["id"]?.GetValue<string>() is { Length: > 0 } owner
+            ? owner : throw new IOException("Spotify did not identify the connected account");
+    }
+
+    public async Task<PlaylistsResult> OwnedPlaylists(CancellationToken ct)
+    {
+        const int pageSize = 50, maxPages = 10;
+        try
+        {
+            var account = new Account(CurrentAuth(), Interlocked.Read(ref _generation));
+            var owner = await PlaylistOwner(account, ct);
+            var playlists = new List<PlaylistChoice>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var more = true;
+            for (var pageIndex = 0; pageIndex < maxPages && more; pageIndex++)
+            {
+                var page = await Request(HttpMethod.Get, $"me/playlists?limit={pageSize}&offset={pageIndex * pageSize}", null, ct, account);
+                if (page?["items"] is not JsonArray items) return new(false, Error: "Spotify did not return the playlists");
+                foreach (var item in items.OfType<JsonObject>())
+                {
+                    if (item["owner"] is not JsonObject playlistOwner || playlistOwner["id"]?.GetValue<string>() != owner
+                        || item["id"]?.GetValue<string>() is not string id || !IsPlaylistId(id)
+                        || item["name"]?.GetValue<string>() is not { Length: > 0 } name || !seen.Add(id)) continue;
+                    var isPublic = item["public"] is JsonValue visibility && visibility.TryGetValue<bool>(out var flag) ? (bool?)flag : null;
+                    playlists.Add(new(id, name, isPublic));
+                }
+                // Spotify's next URL is only a continuation flag. Requests always stay on the fixed API path.
+                more = items.Count > 0 && page["next"] is not null;
+            }
+
+            var playing = await Request(HttpMethod.Get, PlayingPath, null, ct, account);
+            var current = TrackOf(playing?["item"]);
+            VerifyAccount(account);
+            return new(true, IsTrackUri(current?["id"]?.GetValue<string>()) ? current : null, playlists, Truncated: more);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException)
+        { return new(false, Error: ex is IOException ? ex.Message : "Spotify is unavailable"); }
+    }
+
+    public async Task<DeckResult> AddToPlaylist(string? id, string? track, CancellationToken ct)
+    {
+        if (!IsPlaylistId(id) || !IsTrackUri(track)) return new(false, "A valid Spotify playlist and track are required");
+        try
+        {
+            var account = new Account(CurrentAuth(), Interlocked.Read(ref _generation));
+            var owner = await PlaylistOwner(account, ct);
+            var playlist = await Request(HttpMethod.Get, $"playlists/{id}?fields=id,owner(id)", null, ct, account);
+            if (playlist is not JsonObject target || target["id"]?.GetValue<string>() != id || target["owner"]?["id"]?.GetValue<string>() != owner)
+                return new(false, "Select a playlist owned by the connected Spotify account");
+            var playing = await Request(HttpMethod.Get, PlayingPath, null, ct, account);
+            if (playing?["item"]?["uri"]?.GetValue<string>() != track)
+                return new(false, "The Spotify track changed. Try again.");
+            await Request(HttpMethod.Post, $"playlists/{id}/items", new JsonObject { ["uris"] = new JsonArray(track) }, ct, account);
+            VerifyAccount(account);
+            return new(true);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or JsonException or OperationCanceledException)
+        { return new(false, ex is IOException ? ex.Message : "Spotify is unavailable"); }
+    }
+
     public async Task<DeckResult> Act(string action, string? id, CancellationToken ct)
     {
         try
@@ -314,5 +438,5 @@ public sealed class SpotifyControl : IDisposable
         return false;
     }
     private string DeviceQuery() => _config.Get().Controls.SpotifyDevice is { Length: > 0 } id ? "?device_id=" + Uri.EscapeDataString(id) : "";
-    public void Dispose() { _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); }
+    public void Dispose() { _http.Dispose(); _tokenGate.Dispose(); _readGate.Dispose(); _libraryGate.Dispose(); }
 }

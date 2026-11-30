@@ -88,6 +88,11 @@ public sealed class SpotifyControlTests
         var query = QueryHelpers.ParseQuery(new Uri(spotify.Begin()).Query);
         Assert.Equal("S256",query["code_challenge_method"]); Assert.Equal(43,query["code_challenge"].ToString().Length);
         Assert.Equal("http://127.0.0.1:19885/api/controls/spotify/callback",query["redirect_uri"]);
+        var scopes = query["scope"].ToString().Split(' ');
+        Assert.Contains("user-library-read", scopes);
+        Assert.Contains("playlist-read-private", scopes);
+        Assert.Contains("playlist-modify-private", scopes);
+        Assert.Contains("playlist-modify-public", scopes);
         var state=query["state"].ToString();
         Assert.False(await spotify.Complete("wrong-state","code",default)); Assert.Equal(0,calls);
         Assert.True(await spotify.Complete(state,"code",default));
@@ -135,6 +140,151 @@ public sealed class SpotifyControlTests
         var saves = paths.Where(p => p.StartsWith("PUT")).ToArray();
         Assert.Equal(2, saves.Length);
         Assert.All(saves, p => Assert.Equal("PUT /v1/me/library?uris=spotify%3Atrack%3A1234567890123456789012", p));
+    }
+
+    [Fact]
+    public async Task SpotifyLikesReadSavedStateAndSerializeTogglesForTheCurrentTrack()
+    {
+        const string track = "spotify:track:1234567890123456789012";
+        var writes = new List<HttpMethod>();
+        var liked = false;
+        using var fixture = new Fixture(manual: true);
+        using var spotify = fixture.Create(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/currently-playing"))
+                return Json("""{"item":{"uri":"spotify:track:1234567890123456789012","name":"Current","artists":[{"name":"Artist"}]}}""");
+
+            Assert.Equal(track, QueryHelpers.ParseQuery(request.RequestUri.Query)["uris"].ToString());
+            if (path.EndsWith("/contains"))
+            {
+                var result = liked;
+                await Task.Yield();
+                return Json(result ? "[true]" : "[false]");
+            }
+
+            Assert.Equal("/v1/me/library", path);
+            writes.Add(request.Method);
+            liked = request.Method == HttpMethod.Put;
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+
+        Assert.True(Lan.AllowedOverLan("/api/controls/spotify/liked"));
+        Assert.True(Lan.AllowedOverLan("/api/controls/spotify/action/toggle-favorite"));
+        var before = await spotify.LikedTrack(default);
+        Assert.True(before.Ok, before.Error);
+        Assert.Equal(track, before.Current?["id"]?.GetValue<string>());
+        Assert.False(before.Liked);
+        var toggles = await Task.WhenAll(spotify.ToggleFavorite(track, default), spotify.ToggleFavorite(track, default));
+        Assert.All(toggles, result => Assert.True(result.Ok, result.Error));
+        Assert.Equal(new[] { HttpMethod.Put, HttpMethod.Delete }, writes);
+        Assert.True(toggles[0].Liked);
+        Assert.False(toggles[1].Liked);
+        Assert.False((await spotify.LikedTrack(default)).Liked);
+    }
+
+    [Theory]
+    [InlineData("[false]", true)]
+    [InlineData("[]", false)]
+    public async Task SpotifyLikesWillNotWriteIfTrackChangesOrSavedStateIsMissing(string state, bool changeTrack)
+    {
+        const string track = "spotify:track:1234567890123456789012";
+        var playingReads = 0;
+        using var fixture = new Fixture(manual: true);
+        using var spotify = fixture.Create(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/contains")) return Task.FromResult(Json(state));
+            var now = ++playingReads == 2 && changeTrack ? "spotify:track:0000000000000000000000" : track;
+            return Task.FromResult(Json(JsonSerializer.Serialize(new { item = new { uri = now, name = "Current" } })));
+        });
+
+        Assert.False((await spotify.ToggleFavorite(null, default)).Ok);
+        Assert.False((await spotify.ToggleFavorite("spotify:album:1234567890123456789012", default)).Ok);
+        Assert.Equal(0, playingReads);
+        Assert.False((await spotify.ToggleFavorite(track, default)).Ok);
+        Assert.Equal(changeTrack ? 2 : 1, playingReads);
+    }
+
+    [Fact]
+    public async Task SpotifyReturnsOnlyOwnedPlaylistsAcrossBoundedApiPages()
+    {
+        using var fixture = new Fixture(manual: true);
+        var paths = new List<string>();
+        using var spotify = fixture.Create(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("api.spotify.com", request.RequestUri!.Host);
+            var path = request.RequestUri.PathAndQuery;
+            paths.Add(path);
+            return Task.FromResult(Json(path switch
+            {
+                "/v1/me" => """{"id":"connected-owner"}""",
+                "/v1/me/playlists?limit=50&offset=0" => """
+                    {"items":[{"id":"1234567890123456789012","owner":{"id":"connected-owner"},"name":"Owned private","public":false},
+                              {"id":"abcdefghijklmnopqrstuv","owner":{"id":"someone-else"},"name":"Followed public","public":true}],
+                     "next":"https://invalid.example/never-fetch-this"}
+                    """,
+                "/v1/me/player/currently-playing?additional_types=track,episode" => """
+                    {"item":{"uri":"spotify:track:0000000000000000000001","name":"Current","artists":[{"name":"Artist"}]}}
+                    """,
+                _ when path.StartsWith("/v1/me/playlists?limit=50&offset=", StringComparison.Ordinal) => """
+                    {"items":[{"id":"0000000000000000000001","owner":{"id":"connected-owner"},"name":"Owned other","public":null}],
+                     "next":"https://invalid.example/never-fetch-this"}
+                    """,
+                _ => throw new InvalidOperationException("Unexpected request " + path),
+            }));
+        });
+
+        Assert.True(Lan.AllowedOverLan("/api/controls/spotify/playlists"));
+        Assert.True(Lan.AllowedOverLan("/api/controls/spotify/action/add-to-playlist"));
+        var response = await spotify.OwnedPlaylists(default);
+        Assert.True(response.Ok, response.Error);
+        Assert.True(response.Truncated);
+        Assert.Equal(10, paths.Count(path => path.StartsWith("/v1/me/playlists?")));
+        Assert.Equal("spotify:track:0000000000000000000001", response.Current?["id"]?.GetValue<string>());
+        Assert.Collection(response.Playlists!,
+            first => { Assert.Equal("Owned private", first.Name); Assert.False(first.Public); },
+            second => { Assert.Equal("Owned other", second.Name); Assert.Null(second.Public); });
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task SpotifyAppendsOnlyTheExpectedCurrentTrackToAnOwnedPlaylist(bool owned, bool currentTrackMatches)
+    {
+        const string id = "1234567890123456789012";
+        const string track = "spotify:track:0000000000000000000001";
+        var calls = new List<string>();
+        using var fixture = new Fixture(manual: true);
+        using var spotify = fixture.Create(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            calls.Add(path);
+            if (path == $"/v1/playlists/{id}/items")
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.Equal(track, JsonNode.Parse(await request.Content!.ReadAsStringAsync())?["uris"]?[0]?.GetValue<string>());
+                return Json("""{"snapshot_id":"new-snapshot"}""", HttpStatusCode.Created);
+            }
+
+            Assert.Equal(HttpMethod.Get, request.Method);
+            return path switch
+            {
+                "/v1/me" => Json("""{"id":"connected-owner"}"""),
+                $"/v1/playlists/{id}" => Json(JsonSerializer.Serialize(new { id, owner = new { id = owned ? "connected-owner" : "someone-else" } })),
+                "/v1/me/player/currently-playing" => Json(JsonSerializer.Serialize(new { item = new { uri = currentTrackMatches ? track : "spotify:track:0000000000000000000002" } })),
+                _ => throw new InvalidOperationException("Unexpected request " + path),
+            };
+        });
+
+        Assert.False((await spotify.AddToPlaylist("../injected", track, default)).Ok);
+        Assert.False((await spotify.AddToPlaylist(id, "spotify:episode:0000000000000000000001", default)).Ok);
+        Assert.Empty(calls);
+        var result = await spotify.AddToPlaylist(id, track, default);
+        Assert.Equal(owned && currentTrackMatches, result.Ok);
+        Assert.Equal(owned && currentTrackMatches, calls.Contains($"/v1/playlists/{id}/items"));
     }
 
     [Theory]

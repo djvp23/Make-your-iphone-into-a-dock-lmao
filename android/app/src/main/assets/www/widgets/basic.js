@@ -5,6 +5,28 @@ import { invalidateDeckState } from './controls.js';
 import { parseWidgets } from './stack.js';
 import { every } from './helpers.js';
 
+// Share checks between media widgets and avoid polling Spotify on every frame.
+let likedState = null, likedAt = 0, likedKey = '', likedRequest = null, likedGeneration = 0;
+const spotifyKey = m => m && !m.phone && /spotify/i.test(m.app || '') ? [m.title, m.artist].join('\n') : '';
+const matchesSpotify = (m, item) => {
+  const norm = s => (s || '').normalize('NFKC').trim().toLocaleLowerCase();
+  const artists = s => norm(s).split(/\s*[,;]\s*/).filter(Boolean);
+  if (!m || !item?.id || !norm(m.title) || norm(item.name) !== norm(m.title)) return false;
+  const shown = artists(m.artist), spotify = artists(item.artist);
+  return shown.length > 0 && spotify.length > 0 && shown.some(name => spotify.includes(name));
+};
+function refreshLiked(m, force = false) {
+  const key = spotifyKey(m);
+  if (!key) return;
+  if (key !== likedKey) { likedKey = key; likedState = null; likedAt = 0; likedGeneration++; }
+  if (likedRequest || (!force && Date.now() - likedAt < 15000)) return;
+  const generation = likedGeneration;
+  likedAt = Date.now();
+  likedRequest = api('/controls/spotify/liked', 'GET', 20000).then(result => {
+    if (generation === likedGeneration && result.ok && matchesSpotify(m, result.current)) likedState = result;
+  }).catch(() => {}).finally(() => { likedRequest = null; emit('state'); });
+}
+
 function bindProcessLink(box, sortTarget) {
   if (!hasProcessesPage()) return;
   box.style.cursor = 'pointer';
@@ -109,24 +131,63 @@ W.forecast = {
 
 W.media = {
   needs: ['state', 'fast', 'media'], // 'media': the agent reads the players every second while this is on screen
-  create(box) {
+  create(box, { page }) {
     box.innerHTML = mediaHtml();
     const q = (s) => box.querySelector(s);
     const like = q('.m-like');
+    const playlist = q('.m-playlist');
+    playlist.addEventListener('click', async () => {
+      haptic();
+      playlist.disabled = true;
+      try {
+        const shown = media;
+        const list = await api('/controls/spotify/playlists', 'GET', 20000);
+        if (!list.ok) throw new Error(list.error || 'Could not load Spotify playlists');
+        if (spotifyKey(shown) !== spotifyKey(media) || !matchesSpotify(shown, list.current)) throw new Error('Spotify is playing a different song. Refresh and try again.');
+        const dialog = document.createElement('dialog');
+        dialog.className = 'spotify-playlists';
+        dialog.setAttribute('aria-label', 'Add to playlist');
+        const heading = h('h2', null, 'Add to playlist');
+        const close = h('button', null, 'Cancel');
+        close.type = 'button'; close.onclick = () => dialog.close();
+        const entries = h('div', 'spotify-playlist-list');
+        if (!list.playlists?.length) entries.append(h('p', null, 'No owned playlists found.'));
+        if (list.truncated) entries.append(h('p', null, 'Showing playlists from the first 500 results.'));
+        for (const item of list.playlists || []) {
+          const button = h('button', null, item.name);
+          button.type = 'button';
+          button.onclick = async () => {
+            button.disabled = true;
+            try {
+              if (spotifyKey(shown) !== spotifyKey(media)) throw new Error('The song changed. Try again.');
+              const result = await api('/controls/spotify/action/add-to-playlist?' + new URLSearchParams({ id: item.id, track: list.current.id }), 'POST', 20000);
+              if (!result.ok) throw new Error(result.error || 'Could not add the song');
+              dialog.close(); toast('Added to ' + item.name);
+            } catch (error) { toast(error.message || 'Could not add the song', 'error'); button.disabled = false; }
+          };
+          entries.append(button);
+        }
+        dialog.append(heading, entries, close);
+        dialog.addEventListener('close', () => dialog.remove(), { once: true });
+        document.body.append(dialog); dialog.showModal();
+      } catch (error) { toast(error.message || 'Could not load Spotify playlists', 'error'); }
+      finally { playlist.disabled = false; }
+    });
     like.addEventListener('click', async () => {
       haptic();
       like.disabled = true;
       try {
         const shown = media;
-        const state = await api('/controls/spotify/state', 'GET', 20000);
-        const norm = s => (s || '').trim().toLocaleLowerCase();
-        if (!state.connected) throw new Error(state.error || 'Connect Spotify in desktop settings');
-        if (!shown || !media || norm(media.title) !== norm(shown.title) || norm(media.artist) !== norm(shown.artist) || !state.current?.id || norm(state.current.name) !== norm(shown.title) || norm(state.current.artist) !== norm(shown.artist))
+        const state = await api('/controls/spotify/liked', 'GET', 20000);
+        if (!state.ok) throw new Error(state.error || 'Reconnect Spotify in desktop settings');
+        if (!shown || spotifyKey(shown) !== spotifyKey(media) || !matchesSpotify(shown, state.current))
           throw new Error('Spotify is playing a different song. Refresh and try again.');
-        const result = await api('/controls/spotify/action/favorite?' + new URLSearchParams({ id: state.current.id }), 'POST', 20000);
-        if (!result.ok) throw new Error(result.error || 'Spotify could not save the song');
-        toast('Saved to your Spotify library');
-      } catch (error) { toast(error.message || 'Could not save the Spotify song', 'error'); }
+        const result = await api('/controls/spotify/action/toggle-favorite?' + new URLSearchParams({ id: state.current.id }), 'POST', 20000);
+        if (!result.ok) throw new Error(result.error || 'Spotify could not update the song');
+        likedGeneration++; likedState = result; likedKey = spotifyKey(shown); likedAt = Date.now();
+        emit('state');
+        toast(result.liked ? 'Saved to your Spotify library' : 'Removed from your Spotify library');
+      } catch (error) { likedState = null; likedAt = 0; toast(error.message || 'Could not update the Spotify song', 'error'); }
       finally { like.disabled = false; }
     });
     const img = q('.art'), vol = q('.volr');
@@ -269,6 +330,15 @@ W.media = {
         }
         const m = media, a = m?.phone ? phoneAudio() : D.state?.audio; // the volume row follows the song shown
         like.hidden = !m || !!m.phone || !/spotify/i.test(m.app || '');
+        playlist.hidden = page.id !== 'music' || like.hidden;
+        if (!like.hidden) {
+          refreshLiked(m);
+          const known = matchesSpotify(m, likedState?.current) && typeof likedState.liked === 'boolean';
+          const liked = known && likedState.liked;
+          like.setAttribute('aria-pressed', known ? String(liked) : 'mixed');
+          like.setAttribute('aria-label', liked ? 'Remove current Spotify song from library' : 'Save current Spotify song to library');
+          like.title = like.getAttribute('aria-label');
+        }
         vol.disabled = (!a || a.canControl === false);
         box.classList.toggle('volume-unavailable', (!a || a.canControl === false));
         q('.mute').disabled = (!a || a.canControl === false);
