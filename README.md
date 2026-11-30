@@ -29,6 +29,8 @@
   <a href="docs/README.zh-Hant.md">中文（繁體）</a>
 </p>
 
+> **Attribution:** This repository is based on the original [PhoneBox project by ersinkoc and its contributors](https://github.com/ersinkoc/phonebox). The original project—including the experimental iOS companion—is their work, not an original project by this repository's owner. This copy adds a Windows-friendly unsigned iPhone build workflow and related setup notes. The original MIT license is retained.
+
 <p align="center"><b>Turn an old Android phone into a desk panel for your computer.</b><br>
 PC stats, AI coding sessions, music and touch controls over USB or Wi-Fi.<br>
 Windows, Linux and macOS. No root, PhoneBox account or cloud service required.</p>
