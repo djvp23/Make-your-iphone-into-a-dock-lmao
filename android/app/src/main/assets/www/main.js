@@ -1096,6 +1096,7 @@ export const mediaHtml = () => `
       <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
     </button>
     <button class="ic" data-media="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
+    <button class="ic m-like" type="button" aria-label="Save current Spotify song to library" title="Save current Spotify song to library" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8.5-5.2-8.5-11.1C3.5 4.7 9 3.3 12 7c3-3.7 8.5-2.3 8.5 2.9C20.5 15.8 12 21 12 21z"/></svg></button>
     <div class="vol">
       <button class="ic sm mute" aria-label="Mute">
         <svg class="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm11.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z"/></svg>

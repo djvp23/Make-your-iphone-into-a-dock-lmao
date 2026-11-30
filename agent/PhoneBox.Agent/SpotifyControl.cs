@@ -254,6 +254,7 @@ public sealed class SpotifyControl : IDisposable
             {
                 var state = await Snapshot(ct); var uri = state["current"]?["id"]?.GetValue<string>();
                 if (uri is null || !PlaybackUri(uri)) return new(false, "No Spotify item is playing");
+                if (id is not null && id != uri) return new(false, "The Spotify track changed; try again");
                 await Request(HttpMethod.Put, "me/library?uris=" + Uri.EscapeDataString(uri), null, ct);
             }
             else if (action == "play-queued")

@@ -128,9 +128,13 @@ public sealed class SpotifyControlTests
                 : """{"item":{"uri":"spotify:track:1234567890123456789012","name":"Current","artists":[]},"is_playing":true}"""));
         });
         Assert.False((await spotify.Act("play-queued","spotify:track:0000000000000000000000",default)).Ok);
+        Assert.False((await spotify.Act("favorite", "spotify:track:abcdefghijklmnopqrstuv", default)).Ok);
         Assert.DoesNotContain(paths,p=>p.StartsWith("PUT"));
-        Assert.True((await spotify.Act("favorite",null,default)).Ok);
-        Assert.Contains(paths,p=>p.StartsWith("PUT /v1/me/library?uris=spotify%3Atrack%3A1234567890123456789012"));
+        Assert.True((await spotify.Act("favorite", "spotify:track:1234567890123456789012", default)).Ok);
+        Assert.True((await spotify.Act("favorite", null, default)).Ok);
+        var saves = paths.Where(p => p.StartsWith("PUT")).ToArray();
+        Assert.Equal(2, saves.Length);
+        Assert.All(saves, p => Assert.Equal("PUT /v1/me/library?uris=spotify%3Atrack%3A1234567890123456789012", p));
     }
 
     [Theory]

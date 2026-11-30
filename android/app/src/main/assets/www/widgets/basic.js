@@ -112,6 +112,23 @@ W.media = {
   create(box) {
     box.innerHTML = mediaHtml();
     const q = (s) => box.querySelector(s);
+    const like = q('.m-like');
+    like.addEventListener('click', async () => {
+      haptic();
+      like.disabled = true;
+      try {
+        const shown = media;
+        const state = await api('/controls/spotify/state', 'GET', 20000);
+        const norm = s => (s || '').trim().toLocaleLowerCase();
+        if (!state.connected) throw new Error(state.error || 'Connect Spotify in desktop settings');
+        if (!shown || !media || norm(media.title) !== norm(shown.title) || norm(media.artist) !== norm(shown.artist) || !state.current?.id || norm(state.current.name) !== norm(shown.title) || norm(state.current.artist) !== norm(shown.artist))
+          throw new Error('Spotify is playing a different song. Refresh and try again.');
+        const result = await api('/controls/spotify/action/favorite?' + new URLSearchParams({ id: state.current.id }), 'POST', 20000);
+        if (!result.ok) throw new Error(result.error || 'Spotify could not save the song');
+        toast('Saved to your Spotify library');
+      } catch (error) { toast(error.message || 'Could not save the Spotify song', 'error'); }
+      finally { like.disabled = false; }
+    });
     const img = q('.art'), vol = q('.volr');
     const sourceIcon = q('.m-source-icon');
     const sourceIcons = {
@@ -251,6 +268,7 @@ W.media = {
           return;
         }
         const m = media, a = m?.phone ? phoneAudio() : D.state?.audio; // the volume row follows the song shown
+        like.hidden = !m || !!m.phone || !/spotify/i.test(m.app || '');
         vol.disabled = (!a || a.canControl === false);
         box.classList.toggle('volume-unavailable', (!a || a.canControl === false));
         q('.mute').disabled = (!a || a.canControl === false);
