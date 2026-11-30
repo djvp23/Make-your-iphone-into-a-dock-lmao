@@ -18,7 +18,7 @@ test('Spotify Like toggles in both widgets and rejects a mismatched song', async
     window.fetch = (url, options) => {
       const state = () => ({ ok: true, liked: window.isLiked, current: { id: 'spotify:track:1234567890123456789012', name: window.spotifyTitle, artist: 'Artist, Guest' } });
       if (String(url).includes('/controls/spotify/liked')) return Promise.resolve(new Response(JSON.stringify(state()), { headers: { 'content-type': 'application/json' } }));
-      if (String(url).includes('/controls/spotify/playlists')) return Promise.resolve(new Response(JSON.stringify({ ...state(), playlists: [{ id: 'abcdefghijklmnopqrstuv', name: 'My playlist' }] }), { headers: { 'content-type': 'application/json' } }));
+      if (String(url).includes('/controls/spotify/playlists')) return Promise.resolve(new Response(JSON.stringify({ ...state(), playlists: [{ id: 'abcdefghijklmnopqrstuv', name: 'My playlist' }, { id: 'abcdefghijklmnopqrstu2', name: 'Z playlist' }] }), { headers: { 'content-type': 'application/json' } }));
       if (String(url).includes('/controls/spotify/action/add-to-playlist')) {
         window.playlistAdds.push(new URL(url, location.href).searchParams.get('track'));
         return Promise.resolve(new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } }));
@@ -52,10 +52,9 @@ test('Spotify Like toggles in both widgets and rejects a mismatched song', async
   await page.getByRole('button', { name: /2 · Music/ }).click();
   await expect(page.locator('[data-id="home"] .m-playlist')).toBeHidden();
   await page.locator('[data-id="music"] .m-playlist').click();
-  const search = page.getByRole('searchbox', { name: 'Find a playlist' });
-  await search.fill('nothing matches');
-  await expect(page.getByText('No matching playlists.')).toBeVisible();
-  await search.fill('my play');
+  const picker = page.getByRole('dialog', { name: 'Add to playlist' });
+  await picker.getByRole('button', { name: 'M', exact: true }).click();
+  await expect(picker.getByRole('button', { name: 'Z playlist' })).toBeHidden();
   await page.getByRole('dialog', { name: 'Add to playlist' }).getByRole('button', { name: 'My playlist' }).click();
   await expect.poll(() => page.evaluate(() => window.playlistAdds.length)).toBe(1);
   expect(await page.evaluate(() => window.playlistAdds[0])).toBe('spotify:track:1234567890123456789012');

@@ -153,16 +153,28 @@ W.media = {
         close.setAttribute('aria-label', 'Close playlist picker');
         close.type = 'button'; close.onclick = () => dialog.close();
         const header = h('div', 'spotify-playlist-header', h('div', null, heading, song), close);
-        const search = document.createElement('input');
-        search.type = 'search'; search.placeholder = 'Find a playlist'; search.setAttribute('aria-label', 'Find a playlist');
-        search.className = 'spotify-playlist-search';
+        const filters = h('nav', 'spotify-playlist-filters');
+        filters.setAttribute('aria-label', 'Filter playlists by first letter');
         const entries = h('div', 'spotify-playlist-list');
-        const noMatch = h('p', 'spotify-playlist-empty', 'No matching playlists.');
-        noMatch.hidden = true;
         if (!list.playlists?.length) entries.append(h('p', null, 'No owned playlists found.'));
         if (list.truncated) entries.append(h('p', null, 'Showing playlists from the first 500 results.'));
-        for (const item of list.playlists || []) {
+        const items = [...(list.playlists || [])].sort((a, b) => a.name.localeCompare(b.name));
+        const letterOf = name => { const first = Array.from(name.trim())[0] || '#'; return /^\p{L}$/u.test(first) ? first.toLocaleUpperCase() : '#'; };
+        const letters = [...new Set(items.map(item => letterOf(item.name)))];
+        const filterButtons = [];
+        for (const letter of ['All', ...letters]) {
+          const filter = h('button', 'spotify-playlist-filter', letter);
+          filter.type = 'button'; filter.setAttribute('aria-pressed', String(letter === 'All'));
+          filter.onclick = () => {
+            filterButtons.forEach(button => button.setAttribute('aria-pressed', String(button === filter)));
+            entries.querySelectorAll('button').forEach(button => { button.hidden = letter !== 'All' && button.dataset.letter !== letter; });
+            entries.scrollTop = 0;
+          };
+          filterButtons.push(filter); filters.append(filter);
+        }
+        for (const item of items) {
           const button = h('button', null, item.name);
+          button.dataset.letter = letterOf(item.name);
           button.type = 'button';
           button.onclick = async () => {
             button.disabled = true;
@@ -175,13 +187,7 @@ W.media = {
           };
           entries.append(button);
         }
-        search.addEventListener('input', () => {
-          const query = search.value.trim().toLocaleLowerCase();
-          const buttons = [...entries.querySelectorAll('button')];
-          buttons.forEach(button => { button.hidden = !button.textContent.toLocaleLowerCase().includes(query); });
-          noMatch.hidden = !query || buttons.some(button => !button.hidden);
-        });
-        dialog.append(header, search, entries, noMatch);
+        dialog.append(header, filters, entries);
         dialog.addEventListener('close', () => dialog.remove(), { once: true });
         document.body.append(dialog); dialog.showModal();
       } catch (error) { toast(error.message || 'Could not load Spotify playlists', 'error'); }
