@@ -4,6 +4,7 @@ An initial iOS companion app for PhoneBox. It pairs with the same desktop agent 
 the same web panel, inside a SwiftUI shell and a `WKWebView`.
 
 The paired-computer toolbar is hidden by default. Touch and hold the top of the panel for about a second to show or hide it, then tap the ellipsis for pairing and settings. The toolbar hides when its settings open.
+While the toolbar is hidden, the panel extends to the screen edges; the panel uses safe-area insets to keep content clear of the notch.
 
 There are no releases for this app; it is built from source. The panel is **not** duplicated: the Xcode build
 copies `android/app/src/main/assets/www` into `PhoneBox.app/www`, so the Android app remains the single source of
