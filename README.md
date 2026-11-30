@@ -31,7 +31,7 @@
 
 > **Attribution:** This repository is based on the original [PhoneBox project by ersinkoc and its contributors](https://github.com/ersinkoc/phonebox). The original project—including the experimental iOS companion—is their work, not an original project by this repository's owner. This copy adds a Windows-friendly unsigned iPhone build workflow and related setup notes. The original MIT license is retained.
 
-> **Windows + iPhone:** Download the Windows agent and unsigned iPhone IPA from this private repository's Releases page. Follow the [installation guide](docs/INSTALL-WINDOWS-IPHONE.md). This version includes the landscape iPhone panel, Spotify controls, and Windows sleep signal; the app is signed by you using AltStore.
+> **Prebuilt Windows, iPhone and Android:** Download the Windows agent and phone builds from this private repository's Releases page. Follow the [Windows and iPhone guide](docs/INSTALL-WINDOWS-IPHONE.md) or the [Android guide](docs/INSTALL-ANDROID.md). The iPhone IPA is signed by you using AltStore; the Android build uses a debug signing key.
 
 <p align="center"><b>Turn an old Android phone into a desk panel for your computer.</b><br>
 PC stats, AI coding sessions, music and touch controls over USB or Wi-Fi.<br>

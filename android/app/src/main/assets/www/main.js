@@ -3063,7 +3063,7 @@ async function watchHostPower() {
   while (true) {
     try {
       const suffix = version === null ? '' : '?since=' + encodeURIComponent(version);
-      const result = await api('/host-power' + suffix, 'GET', 8000);
+      const result = await api('/host-power' + suffix, 'GET', 12000);
       if (typeof result.sleeping !== 'boolean' || !Number.isSafeInteger(result.version)) throw new Error('Invalid power state');
       version = result.version;
       applyHostPower(result.sleeping);
@@ -3072,7 +3072,7 @@ async function watchHostPower() {
     }
   }
 }
-if (window.__phoneboxIOS) watchHostPower();
+if (window.__phoneboxIOS || window.Android) watchHostPower();
 
 function reconcileUnreachableNight(now = new Date()) {
   const enabled = !PREVIEW && cfg.display?.nightWhenUnreachable === true;
