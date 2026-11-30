@@ -126,6 +126,15 @@ test('the unreachable setting waits the configured delay before showing the nigh
   await expect(page.locator('body')).toHaveClass(/(^|\s)night($|\s)/);
 });
 
+test('only a laptop sleep signal shows night mode when disconnect mode is disabled', async ({ page }) => {
+  await open(page, { unreachableNight: false });
+  await expect(page.locator('body')).not.toHaveClass(/(^|\s)night($|\s)/);
+  await page.evaluate(async () => { (await import('/panel/main.js')).applyHostPower(true); });
+  await expect(page.locator('body')).toHaveClass(/(^|\s)night($|\s)/);
+  await page.evaluate(async () => { (await import('/panel/main.js')).applyHostPower(false); });
+  await expect(page.locator('body')).not.toHaveClass(/(^|\s)night($|\s)/);
+});
+
 test('the night screen caused by an outage is cleared when the agent answers', async ({ page }) => {
   await open(page, { unreachableNight: true, unreachableNightDelayMin: 1 });
   await page.clock.runFor(61_000);

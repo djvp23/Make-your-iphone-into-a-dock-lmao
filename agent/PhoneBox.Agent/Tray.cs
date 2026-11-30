@@ -14,18 +14,20 @@ public sealed class Tray : IHostedService
     private readonly IHostApplicationLifetime _life;
     private readonly AdbReverse _adb;
     private readonly ConfigStore _config;
+    private readonly HostPowerState _hostPower;
     private static readonly ResourceManager Strings = new("PhoneBox.Agent.TrayStrings", typeof(Tray).Assembly);
     private Thread? _thread;
     private ApplicationContext? _ctx;
     private Control? _invoker;
     private NotifyIcon? _icon;
 
-    public Tray(IHostApplicationLifetime life, AdbReverse adb, AgentEndpoint endpoint, ConfigStore config)
+    public Tray(IHostApplicationLifetime life, AdbReverse adb, AgentEndpoint endpoint, ConfigStore config, HostPowerState hostPower)
     {
         SettingsUrl = endpoint.SettingsUrl;
         _life = life;
         _adb = adb;
         _config = config;
+        _hostPower = hostPower;
     }
 
     public Task StartAsync(CancellationToken ct)
@@ -127,9 +129,39 @@ public sealed class Tray : IHostedService
             try { host.BeginInvoke(() => _icon.Text = Tooltip(UiCulture())); } catch { }
         };
 
-        Application.Run(_ctx);
+        var powerWindow = new PowerNotificationWindow(_hostPower);
+        powerWindow.CreateHandle(new CreateParams());
+        try { Application.Run(_ctx); }
+        finally { powerWindow.DestroyHandle(); }
         _icon.Visible = false;
         _icon.Dispose();
+    }
+
+    private sealed class PowerNotificationWindow(HostPowerState hostPower) : NativeWindow
+    {
+        private const int WmPowerBroadcast = 0x218;
+        private const int Suspend = 4;
+        private const int ResumeCritical = 6;
+        private const int ResumeSuspend = 7;
+        private const int ResumeAutomatic = 18;
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == WmPowerBroadcast)
+            {
+                switch (message.WParam.ToInt32())
+                {
+                    case Suspend:
+                        // shortcut: let one in-flight response flush for up to 400 ms. A sleeping host cannot retry delivery.
+                        hostPower.Report(sleeping: true).Wait(TimeSpan.FromMilliseconds(400));
+                        break;
+                    case ResumeCritical or ResumeSuspend or ResumeAutomatic:
+                        _ = hostPower.Report(sleeping: false);
+                        break;
+                }
+            }
+            base.WndProc(ref message);
+        }
     }
 
     private static void OpenUrl(string url)

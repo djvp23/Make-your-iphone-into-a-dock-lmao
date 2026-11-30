@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -28,6 +29,7 @@ public sealed class BridgeGateTests : IAsyncLifetime
     private readonly ConfigStore _store;
     private readonly FakePasteboard _pb = new();
     private readonly BridgeStream _stream = new();
+    private readonly HostPowerState _power = new();
     private int _stamp;
     private WebApplication? _app;
     private X509Certificate2? _cert;
@@ -91,6 +93,7 @@ public sealed class BridgeGateTests : IAsyncLifetime
         app.UseRouting();
         app.Use(gate.InvokeAsync);
         BridgeApi.Map(app, gate);
+        app.MapGet(HostPowerState.Path, (long? since, HttpContext ctx) => _power.ReplyAsync(since, ctx));
         // an endpoint the gate alone must keep from the local port, whatever the bridge endpoints check themselves
         app.MapGet("/api/bridge/probe", () => Results.Ok());
         await app.StartAsync();
@@ -137,6 +140,7 @@ public sealed class BridgeGateTests : IAsyncLifetime
     [InlineData("/api/bridge/stream/")]
     [InlineData("/API/BRIDGE/STREAM")]
     [InlineData("/api/bridge/probe")]
+    [InlineData("/api/host-power/")]
     public async Task TheLocalPortRefusesTheBridgeEvenWithAPhonesKey(string path)
     {
         foreach (var key in new[] { null, UsbKey, WifiKey })
@@ -158,6 +162,35 @@ public sealed class BridgeGateTests : IAsyncLifetime
     }
 
     // ---- the phone's ports ----
+    [Theory]
+    [InlineData("usb", UsbKey)]
+    [InlineData("wifi", WifiKey)]
+    public async Task HostPowerStateRequiresPairingAndReportsSuspendAndResume(string via, string key)
+    {
+        using var denied = await _http!.GetAsync(Url(via, HostPowerState.Path));
+        Assert.False(denied.IsSuccessStatusCode);
+
+        async Task<HostPowerState.Snapshot> Read(long? since = null)
+        {
+            var path = since is null ? HostPowerState.Path : $"{HostPowerState.Path}?since={since}";
+            using var request = Message(HttpMethod.Get, Url(via, path), key);
+            using var response = await _http.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<HostPowerState.Snapshot>())!;
+        }
+
+        var awake = await Read();
+        Assert.False(awake.Sleeping);
+        var next = Read(awake.Version);
+        await _power.Report(true);
+        var sleeping = await next.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(sleeping.Sleeping);
+        Assert.True(sleeping.Version > awake.Version);
+        await _power.Report(false);
+        var resumed = await Read(sleeping.Version);
+        Assert.False(resumed.Sleeping);
+        Assert.True(resumed.Version > sleeping.Version);
+    }
 
     [Fact]
     public async Task TheUsbPortWithThePhonesKeyIsAccepted()

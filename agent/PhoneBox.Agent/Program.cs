@@ -160,6 +160,7 @@ AddMonitor<ChargeGuard>(builder.Services);
 // the phone's microphone into a virtual cable (off by default)
 AddMonitor<PhoneMic>(builder.Services);
 builder.Services.AddHostedService<Tray>();
+builder.Services.AddSingleton<HostPowerState>();
 
 var app = builder.Build();
 // #710: a local port another program holds, or one Windows reserves, stopped the agent as it started, silently, and the
@@ -296,7 +297,8 @@ app.Use((ctx, next) =>
 var timings = new RequestTimings();
 app.Use(async (ctx, next) =>
 {
-    if (!ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/api/stream") || ctx.Request.Path == "/api/bridge/stream") { await next(ctx); return; }
+    if (!ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/api/stream")
+        || ctx.Request.Path == "/api/bridge/stream" || ctx.Request.Path == HostPowerState.Path) { await next(ctx); return; }
     var started = System.Diagnostics.Stopwatch.GetTimestamp();
     try { await next(ctx); }
     finally
@@ -950,6 +952,7 @@ app.MapPost("/api/rules/pause", (int? minutes, RuleEngine rules) =>
 
 app.MapGet("/api/state", (long? ev, HttpContext ctx) =>
     Results.Json(State(ctx.RequestServices, ev, !RequestGate.IsIosApp(ctx.Request.Headers))));
+app.MapGet(HostPowerState.Path, (long? since, HostPowerState power, HttpContext ctx) => power.ReplyAsync(since, ctx));
 
 // Live stream (server-sent events) for the phone: "state" every second, "event" as soon as one happens, "work" when it
 // changes. The Android shell keeps one connection open instead of polling; the panel falls back to polling without it.

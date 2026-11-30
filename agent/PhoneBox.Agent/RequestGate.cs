@@ -99,7 +99,7 @@ internal sealed class RequestGate(int localPort, string[] sameOrigins, UsbLink u
         {
             var host = ctx.Request.Host.Host;
             if ((host != "127.0.0.1" && host != "localhost") || (origin != "" && !sameOrigins.Contains(origin))
-                || IsBridgePath(ctx.Request.Path)
+                || IsBridgePath(ctx.Request.Path) || ctx.Request.Path.StartsWithSegments(HostPowerState.Path)
                 || (!spotifyCallback(ctx) && BrowserGuard.IsForeign(ctx.Request.Headers["Sec-Fetch-Site"], ctx.Request.Headers["Sec-Fetch-Mode"], ctx.Request.Method, ctx.Request.Path)))
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;

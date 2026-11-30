@@ -3050,6 +3050,29 @@ function renderAodBtn() {
   b.replaceChildren(icon('moon', 'm'), t('panel.aod'));
 }
 let unreachableSince = 0;
+let hostSleepNight = false;
+
+// Only an explicit laptop power signal changes this state; ordinary connection loss does not.
+export function applyHostPower(sleeping) {
+  hostSleepNight = sleeping === true;
+  reconcileUnreachableNight();
+}
+
+async function watchHostPower() {
+  let version = null;
+  while (true) {
+    try {
+      const suffix = version === null ? '' : '?since=' + encodeURIComponent(version);
+      const result = await api('/host-power' + suffix, 'GET', 8000);
+      if (typeof result.sleeping !== 'boolean' || !Number.isSafeInteger(result.version)) throw new Error('Invalid power state');
+      version = result.version;
+      applyHostPower(result.sleeping);
+    } catch (_) {
+      await new Promise(resolve => setTimeout(resolve, 3000));
+    }
+  }
+}
+if (window.__phoneboxIOS) watchHostPower();
 
 function reconcileUnreachableNight(now = new Date()) {
   const enabled = !PREVIEW && cfg.display?.nightWhenUnreachable === true;
@@ -3062,7 +3085,7 @@ function reconcileUnreachableNight(now = new Date()) {
   // a running rule can hold the night screen up (its "night" action): the agent's active list carries ids only, so match them against cfg.rules
   const ruleNight = (D.state?.rules || []).some((id) => (cfg.rules || []).some((r) => r.id === id && r.then === 'night'));
   setNight(aodOn ? Date.now() > wakeUntil
-    : (isNight(now) || dark || unreachable || ruleNight) && Date.now() > wakeUntil && !isTouching());
+    : (isNight(now) || dark || unreachable || ruleNight || hostSleepNight) && Date.now() > wakeUntil && !isTouching());
 }
 /**
  * Before widgets are built: a timer that ran out while the panel was closed rings during the build, so the night
