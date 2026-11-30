@@ -52,6 +52,10 @@ test('Spotify Like toggles in both widgets and rejects a mismatched song', async
   await page.getByRole('button', { name: /2 · Music/ }).click();
   await expect(page.locator('[data-id="home"] .m-playlist')).toBeHidden();
   await page.locator('[data-id="music"] .m-playlist').click();
+  const search = page.getByRole('searchbox', { name: 'Find a playlist' });
+  await search.fill('nothing matches');
+  await expect(page.getByText('No matching playlists.')).toBeVisible();
+  await search.fill('my play');
   await page.getByRole('dialog', { name: 'Add to playlist' }).getByRole('button', { name: 'My playlist' }).click();
   await expect.poll(() => page.evaluate(() => window.playlistAdds.length)).toBe(1);
   expect(await page.evaluate(() => window.playlistAdds[0])).toBe('spotify:track:1234567890123456789012');

@@ -148,9 +148,17 @@ W.media = {
         dialog.className = 'spotify-playlists';
         dialog.setAttribute('aria-label', 'Add to playlist');
         const heading = h('h2', null, 'Add to playlist');
-        const close = h('button', null, 'Cancel');
+        const song = h('p', 'spotify-playlist-song', [shown.title, shown.artist].filter(Boolean).join(' · '));
+        const close = h('button', 'spotify-playlist-close', '×');
+        close.setAttribute('aria-label', 'Close playlist picker');
         close.type = 'button'; close.onclick = () => dialog.close();
+        const header = h('div', 'spotify-playlist-header', h('div', null, heading, song), close);
+        const search = document.createElement('input');
+        search.type = 'search'; search.placeholder = 'Find a playlist'; search.setAttribute('aria-label', 'Find a playlist');
+        search.className = 'spotify-playlist-search';
         const entries = h('div', 'spotify-playlist-list');
+        const noMatch = h('p', 'spotify-playlist-empty', 'No matching playlists.');
+        noMatch.hidden = true;
         if (!list.playlists?.length) entries.append(h('p', null, 'No owned playlists found.'));
         if (list.truncated) entries.append(h('p', null, 'Showing playlists from the first 500 results.'));
         for (const item of list.playlists || []) {
@@ -167,7 +175,13 @@ W.media = {
           };
           entries.append(button);
         }
-        dialog.append(heading, entries, close);
+        search.addEventListener('input', () => {
+          const query = search.value.trim().toLocaleLowerCase();
+          const buttons = [...entries.querySelectorAll('button')];
+          buttons.forEach(button => { button.hidden = !button.textContent.toLocaleLowerCase().includes(query); });
+          noMatch.hidden = !query || buttons.some(button => !button.hidden);
+        });
+        dialog.append(header, search, entries, noMatch);
         dialog.addEventListener('close', () => dialog.remove(), { once: true });
         document.body.append(dialog); dialog.showModal();
       } catch (error) { toast(error.message || 'Could not load Spotify playlists', 'error'); }
