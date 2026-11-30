@@ -34,14 +34,16 @@ private struct PanelScreen: View {
     let computer: PairedComputer
     @EnvironmentObject private var pairing: PairingStore
     @State private var showingOptions = false
+    @State private var showingToolbar = false
     @StateObject private var usbStatus = USBStatus()
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            if showingToolbar { HStack {
                 Spacer(minLength: 0)
                 Button {
                     showingOptions = true
+                    showingToolbar = false
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 19))
@@ -52,11 +54,14 @@ private struct PanelScreen: View {
             }
             .padding(.horizontal, 4)
             .background(.bar)
+            }
             // A new identity builds the panel again with a fresh client and USB link: switching computers (a page with
             // that computer's layout), pairing or forgetting one (the others to ask), pairing the same computer again
             // (new addresses or token), or a new pick (the computer to go back to, even when the pick is the computer
             // already on screen). An outstanding probe or pick check of the old client is discarded.
-            PanelBody(computer: computer, others: pairing.others, preferred: pairing.pickElsewhere, status: usbStatus)
+            PanelBody(computer: computer, others: pairing.others, preferred: pairing.pickElsewhere, status: usbStatus) {
+                withAnimation { showingToolbar.toggle() }
+            }
                 .id(PanelIdentity(shown: computer, pick: pairing.preferredID, paired: pairing.computers))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -73,21 +78,24 @@ private struct PanelBody: View {
     let others: [PairedComputer]
     let preferred: PairedComputer?
     let status: USBStatus
+    let onLongPress: () -> Void
     @EnvironmentObject private var pairing: PairingStore
     @StateObject private var usb: USBLink
 
-    init(computer: PairedComputer, others: [PairedComputer], preferred: PairedComputer?, status: USBStatus) {
+    init(computer: PairedComputer, others: [PairedComputer], preferred: PairedComputer?, status: USBStatus, onLongPress: @escaping () -> Void) {
         self.computer = computer
         self.others = others
         self.preferred = preferred
         self.status = status
+        self.onLongPress = onLongPress
         _usb = StateObject(wrappedValue: USBLink(computer: computer))
     }
 
     var body: some View {
-        PanelView(computer: computer, others: others, preferred: preferred, usb: usb) { from, found in
+        PanelView(computer: computer, others: others, preferred: preferred, usb: usb, onLongPress: onLongPress) { from, found in
             pairing.follow(from: from, to: found.id)
         }
+        .accessibilityAction(named: Text("Show or hide paired computer controls")) { onLongPress() }
         .onReceive(usb.$isConnected) { status.isConnected = $0 }
     }
 }

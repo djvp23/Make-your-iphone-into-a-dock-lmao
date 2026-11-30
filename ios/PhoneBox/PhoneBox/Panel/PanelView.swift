@@ -14,10 +14,11 @@ struct PanelView: UIViewRepresentable {
     /// The user's own pick when this is another computer: asked now and then, and returned to once it answers.
     let preferred: PairedComputer?
     let usb: USBLink
+    let onLongPress: () -> Void
     let onSwitch: @MainActor (_ from: String, _ to: PairedComputer) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(computer: computer, others: others, preferred: preferred, usb: usb, onSwitch: onSwitch)
+        Coordinator(computer: computer, others: others, preferred: preferred, usb: usb, onLongPress: onLongPress, onSwitch: onSwitch)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -30,12 +31,13 @@ struct PanelView: UIViewRepresentable {
         coordinator.shutdown()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
         private let client: AgentClient
         private let usb: USBLink
         private let schemeHandler: PanelSchemeHandler
         private let proxyHandler: PanelProxyHandler
         private let bridgeKey: String
+        private let onLongPress: () -> Void
         private var webView: WKWebView?
         private var loaded = false
         private var resumeObserver: NSObjectProtocol?
@@ -45,12 +47,14 @@ struct PanelView: UIViewRepresentable {
             others: [PairedComputer],
             preferred: PairedComputer?,
             usb: USBLink,
+            onLongPress: @escaping () -> Void,
             onSwitch: @escaping @MainActor (_ from: String, _ to: PairedComputer) -> Void
         ) {
             let client = AgentClient(computer: computer, others: others, preferred: preferred, onSwitch: onSwitch)
             let key = UUID().uuidString
             self.client = client
             self.usb = usb
+            self.onLongPress = onLongPress
             self.schemeHandler = PanelSchemeHandler(client: client)
             self.proxyHandler = PanelProxyHandler(client: client, bridgeKey: key)
             self.bridgeKey = key
@@ -93,10 +97,28 @@ struct PanelView: UIViewRepresentable {
             webView.allowsBackForwardNavigationGestures = false
             webView.allowsLinkPreview = false
 
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+            hold.minimumPressDuration = 0.8
+            hold.cancelsTouchesInView = false
+            hold.delegate = self
+            webView.addGestureRecognizer(hold)
+
             self.webView = webView
             usb.start()
             load(webView)
             return webView
+        }
+
+        @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+            if gesture.state == .began { onLongPress() }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touch.location(in: webView).y <= 60
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            true
         }
 
         private func load(_ webView: WKWebView) {
