@@ -1,0 +1,52 @@
+name: iOS device IPA (unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  device-ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test pairing and proxy rules
+        run: swift test --package-path ios/PhoneBox/PhoneBoxKit
+      - name: Generate project and build for iPhone
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          xcodegen generate
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Package and check the unsigned IPA
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          app="build/Build/Products/Release-iphoneos/PhoneBox.app"
+          test -f "$app/Info.plist"
+          test -f "$app/PanelShim.js"
+          test -f "$app/www/index.html"
+          test -f "$app/www/main.js"
+          test -f "$app/www/widgets/basic.js"
+          xcrun lipo "$app/PhoneBox" -verify_arch arm64
+          mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          cd build/ipa
+          /usr/bin/ditto -c -k --keepParent Payload PhoneBox-unsigned.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.1
+        with:
+          name: phonebox-ios-device-unsigned
+          path: ios/PhoneBox/build/ipa/PhoneBox-unsigned.ipa
+          if-no-files-found: error

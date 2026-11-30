@@ -17,6 +17,18 @@ android/.kotlin/
 *.jks
 *.keystore
 *.p12
+*.pfx
+*.mobileprovision
+AuthKey_*.p8
+*.ipa
+
+# Local PhoneBox configuration, pairing codes, and environment secrets
+config.json
+.env
+.env.*
+!.env.example
+!.env.sample
+phonebox-pair-qr*
 
 # Build output
 dist/
