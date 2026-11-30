@@ -159,7 +159,7 @@ W.media = {
         if (!list.playlists?.length) entries.append(h('p', null, 'No owned playlists found.'));
         if (list.truncated) entries.append(h('p', null, 'Showing playlists from the first 500 results.'));
         const items = [...(list.playlists || [])].sort((a, b) => a.name.localeCompare(b.name));
-        const letterOf = name => { const first = Array.from(name.trim())[0] || '#'; return /^\p{L}$/u.test(first) ? first.toLocaleUpperCase() : '#'; };
+        const letterOf = name => { const first = Array.from(name.trim())[0] || '#'; return first.toLocaleLowerCase() !== first.toLocaleUpperCase() ? first.toLocaleUpperCase() : '#'; };
         const letters = [...new Set(items.map(item => letterOf(item.name)))];
         const filterButtons = [];
         for (const letter of ['All', ...letters]) {
